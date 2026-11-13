@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "event_key": "band-dark-factory-buildathon-2026-11-13",
+  "name": "BAND Dark Factory Buildathon: San Francisco & Remote",
+  "date": "2026-11-13",
+  "timezone": "America/Los_Angeles",
+  "venue": "AWS Builder Loft, 2nd floor, 525 Market St, San Francisco, CA 94105 (in person); an online ticket also exists for remote participants",
+  "participation_state": "accepted",
+  "official_sources": [
+    "https://luma.com/band-ai-hacks-nov13-2026",
+    "https://www.band.ai/hacker-guide",
+    "https://docs.band.ai/band-desktop"
+  ],
+  "schedule": {
+    "kickoff": "2026-11-13 10:00 to 20:00 PST",
+    "submissions_due": "2026-11-20 (time of day unknown: not published)",
+    "judging": "one week after submission"
+  },
+  "challenge": "Build an AI Software Factory, where AI coding agents work together to produce working software from specifications, using BAND Desktop.",
+  "prizes": [
+    {"award": "1st place", "reward": "$2000"},
+    {"award": "2nd place", "reward": "$1500"},
+    {"award": "3rd place", "reward": "$1000"}
+  ],
+  "partners": ["Nimble", "Cognee"],
+  "partner_prizes": "unknown: none published",
+  "partner_rules": "unknown: none published",
+  "powered_by": "HackerSquad",
+  "overall_judging": "unknown: no rubric published; prizes and technical introductions are announced at kickoff",
+  "notes": [
+    "In-person attendees must also complete AWS Builder Loft registration (https://events.builder.aws.com/M3KbYk).",
+    "In-person attendees must be 18 or older and bring a physical government photo ID.",
+    "The final agenda was not published as of this check."
+  ],
+  "as_of": "2026-11-13T05:40:00-08:00"
+}
