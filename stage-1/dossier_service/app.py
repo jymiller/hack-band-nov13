@@ -23,6 +23,7 @@ from .errors import (ApiError, empty_response, error_response, invalid, json_res
 from .jsonbody import parse_json_object
 from .passwords import hash_password
 from .state import Data, State, User
+from .state_io import export_state, import_state
 
 
 async def read_json_object(request: Request) -> dict[str, Any]:
@@ -134,6 +135,25 @@ def make_clock(state: State):
     return set_clock
 
 
+# ---- /_test/export and /_test/import ----
+
+def make_export(state: State):
+    async def export(request: Request) -> Response:
+        async with state.lock:
+            return json_response(200, export_state(state))
+    return export
+
+
+def make_import(state: State):
+    async def import_(request: Request) -> Response:
+        document = await read_json_object(request)
+        data = import_state(document)          # 422 before anything changes
+        async with state.lock:
+            state.replace(data)
+        return empty_response(204)
+    return import_
+
+
 # ---- /auth ----
 
 def make_signup(state: State):
@@ -185,6 +205,8 @@ def create_app(state: State | None = None, researcher: Researcher | None = None)
         Route("/health", health, methods=["GET"]),
         Route("/_test/reset", make_reset(state), methods=["POST"]),
         Route("/_test/clock", make_clock(state), methods=["POST"]),
+        Route("/_test/export", make_export(state), methods=["GET"]),
+        Route("/_test/import", make_import(state), methods=["POST"]),
         Route("/auth/signup", make_signup(state), methods=["POST"]),
         Route("/auth/login", make_login(state), methods=["POST"]),
         Route("/dossiers", dossiers.list, methods=["GET"]),
