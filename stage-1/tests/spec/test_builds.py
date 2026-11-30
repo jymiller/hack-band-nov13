@@ -206,9 +206,8 @@ def test_partial_faults(api, web, methods, providers, mode):
     assert d["spent_units"] == sum(c["cost"] for c in log) <= 80
     ok = [c for c in log if c["method"] == "search" and c["status"] == 200
           and c["query"] == "windrush-bakery.test"]
-    # Tavily is optional, so a permanent Nimble search error may leave no domain search at all.
     domain_search_possible = not ("search" in methods and mode != "throttle"
-                                  and "nimble" in providers)
+                                  and len(providers) == 2)
     if d["state"] == "ready" and domain_search_possible and mode != "rate_limit":
         assert len(ok) == 1, [(c["provider"], c["query"], c["status"]) for c in log]
     assert len(ok) <= 1
@@ -225,6 +224,47 @@ def test_always_rate_limited(api, web):
     log = web.log()
     assert d["spent_units"] == sum(c["cost"] for c in log) <= 80
     assert d["state"] == ("ready" if any(c["status"] < 400 for c in log) else "failed")
+
+
+def test_domain_search_falls_back_to_tavily(api, web):
+    domain = "windrush-bakery.test"
+    web.fault(["search"], "error", ("nimble",))
+    d = api.build(domain)
+    assert d["state"] == "ready"
+    check_cost(d, web, domain)  # exactly one successful domain search
+    tavily = [c for c in web.log() if c["provider"] == "tavily"]
+    assert [(c["method"], c["query"], c["depth"], c["cost"], c["status"]) for c in tavily] == [
+        ("search", domain, "lite", 8, 200)], tavily
+    nimble_domain = [c["seq"] for c in web.log() if c["provider"] == "nimble"
+                     and c["method"] == "search" and c["query"] == domain]
+    assert nimble_domain and max(nimble_domain) < tavily[0]["seq"], "Nimble is tried first"
+    check_citations(d, web)
+
+
+def test_tavily_text_is_evidence(api, web):
+    """With every other Nimble route refused, what Tavily served is cited as tavily."""
+    web.reset("gen")
+    web.fault(["search", "extract", "research"], "error", ("nimble",))
+    i = [c[0] for c in cases.CASES].index("y_plain")
+    domain = cases.domain_for(i, "y_plain")
+    d = api.build(domain)
+    check_cost(d, web, domain)
+    field = d["fields"]["founded_year"]
+    assert d["state"] == "ready" and field["value"] == 2014, d
+    assert {c["provider"] for c in field["citations"]} == {"tavily"}
+    check_citations(d, web)
+
+
+def test_both_domain_searches_refused(api, web):
+    web.fault(["search"], "error")
+    d = api.build("windrush-bakery.test")
+    assert d["state"] == "ready"  # research still answers
+    assert d["spent_units"] == sum(c["cost"] for c in web.log()) <= 80
+
+
+def test_tavily_unused_while_nimble_answers(api, web):
+    api.build("windrush-bakery.test")
+    assert [c for c in web.log() if c["provider"] == "tavily"] == []
 
 
 def test_nimble_alone(api, web):
