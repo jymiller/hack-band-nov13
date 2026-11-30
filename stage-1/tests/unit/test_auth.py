@@ -114,3 +114,19 @@ def test_reset_drops_tokens(env):
     c.post("/_test/reset", json=FIXTURE)
     with pytest.raises(ApiError):
         authenticate(req({"Authorization": "Bearer " + tok}), app.state.service)
+
+
+def test_surrogate_signup_is_400_and_stores_nothing(env):
+    app, c = env
+    raw = b'{"email":"s@x.com","password":"abcdefgh","display_name":"\\ud800"}'
+    err(c.post("/auth/signup", content=raw), 400, "malformed_request")
+    raw = b'{"email":"t@x.com","password":"\\ud800aaaaaaaa","display_name":"t"}'
+    err(c.post("/auth/signup", content=raw), 400, "malformed_request")
+    err(c.post("/auth/signup", content=b'{"email":"u@x.com","password":"abcdefgh",'
+                                        b'"display_name":"u","z":NaN}'), 400, "malformed_request")
+    assert c.post("/auth/signup", json={"email": "s@x.com", "password": "abcdefgh",
+                                        "display_name": "ok"}).status_code == 201
+    assert c.post("/auth/signup", json={"email": "u@x.com", "password": "abcdefgh",
+                                        "display_name": "u"}).status_code == 201
+    err(c.post("/auth/login", content=b'{"email":"s@x.com","password":"\\ud800"}'), 400,
+        "malformed_request")

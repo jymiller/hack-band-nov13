@@ -15,13 +15,15 @@ excerpt) whose excerpt supports the value.
 
 Matching of the company's name, its domain and every phrase is case-insensitive and
 whole-word: the characters directly before and after a match are not letters or digits
-(`str.isalnum`). Whitespace is `str.isspace`.
+(`str.isalnum`, or a combining mark, which belongs to the letter before it).
+Whitespace is `str.isspace`.
 """
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+import unicodedata
+from fractions import Fraction
 from typing import Any, Iterator
 
 FIELDS = ("legal_name", "hq_city", "ceo", "founded_year", "headcount_range", "funding_total")
@@ -53,6 +55,16 @@ HEADCOUNT_RANGES = ((1, 10, "1-10"), (11, 50, "11-50"), (51, 200, "51-200"),
                     (5001, 10000, "5001-10000"))
 
 _CLOSERS = "\"”’)"
+
+
+def _is_mark(ch: str) -> bool:
+    return unicodedata.category(ch).startswith("M")
+
+
+def _wc(ch: str) -> bool:
+    """A word character: a letter or digit, or a combining mark (which belongs to the
+    letter before it, so a decomposed `ü` stays inside its word)."""
+    return ch.isalnum() or _is_mark(ch)
 _LINE_BREAK = re.compile(r"\r\n|\r|\n")
 _WS_RUN = re.compile(r"\s+")
 
@@ -60,7 +72,12 @@ _WS_RUN = re.compile(r"\s+")
 # ---------------------------------------------------------------- pages (§4)
 
 def _is_capitalised(word: str) -> bool:
-    return len(word) >= 2 and word[0].isupper() and all(c.islower() for c in word[1:])
+    """An uppercase letter followed by one or more lowercase letters; combining marks
+    after a letter are part of it."""
+    if not word or not word[0].isupper():
+        return False
+    rest = [c for c in word[1:] if not _is_mark(c)]
+    return len(rest) >= 1 and all(c.islower() for c in rest)
 
 
 def _is_header_line(line: str) -> bool:
@@ -74,7 +91,8 @@ def _is_header_line(line: str) -> bool:
 
 def split_page(text: str) -> tuple[list[str], str]:
     """(header lines, prose). A text whose first line is not a header line is all prose;
-    otherwise the header runs to the first empty line and the prose follows it."""
+    otherwise the header runs to the first empty line (no characters at all) and the prose
+    follows it."""
     lines: list[tuple[str, int]] = []   # (line, index where the next line starts)
     pos = 0
     for m in _LINE_BREAK.finditer(text):
@@ -85,7 +103,7 @@ def split_page(text: str) -> tuple[list[str], str]:
         return [], text
     header = []
     for line, next_start in lines:
-        if line.strip() == "":
+        if line == "":
             return header, text[next_start:]
         header.append(line)
     return header, ""
@@ -108,7 +126,7 @@ def _ends_with_dot_suffix(line: str, dot_index: int) -> bool:
         start = dot_index - len(suffix) + 1
         if start < 0 or line[start:dot_index + 1] != suffix:
             continue
-        if start == 0 or not line[start - 1].isalnum():
+        if start == 0 or not _wc(line[start - 1]):
             return True
     return False
 
@@ -162,9 +180,9 @@ def _whole_word_matches(text: str, phrase: str) -> list[tuple[int, int]]:
     spans = []
     for m in re.finditer(re.escape(phrase), text, re.IGNORECASE):
         a, b = m.start(), m.end()
-        if a > 0 and text[a - 1].isalnum():
+        if a > 0 and _wc(text[a - 1]):
             continue
-        if b < len(text) and text[b].isalnum():
+        if b < len(text) and _wc(text[b]):
             continue
         spans.append((a, b))
     return spans
@@ -194,9 +212,9 @@ def _alnum_runs(text: str) -> Iterator[tuple[int, int]]:
     """Maximal runs of letters and digits."""
     i, n = 0, len(text)
     while i < n:
-        if text[i].isalnum():
+        if _wc(text[i]):
             j = i
-            while j < n and text[j].isalnum():
+            while j < n and _wc(text[j]):
                 j += 1
             yield i, j
             i = j
@@ -206,12 +224,12 @@ def _alnum_runs(text: str) -> Iterator[tuple[int, int]]:
 
 def _word_at(text: str, i: int) -> tuple[int, int] | None:
     """The maximal alnum run starting exactly at i (none if a letter/digit precedes i)."""
-    if i >= len(text) or not text[i].isalnum():
+    if i >= len(text) or not _wc(text[i]):
         return None
-    if i > 0 and text[i - 1].isalnum():
+    if i > 0 and _wc(text[i - 1]):
         return None
     j = i
-    while j < len(text) and text[j].isalnum():
+    while j < len(text) and _wc(text[j]):
         j += 1
     return i, j
 
@@ -225,7 +243,10 @@ def _capitalised_at(text: str, i: int) -> int | None:
 
 
 def _is_uppercase_word(word: str) -> bool:
-    return len(word) >= 2 and all(c.isupper() for c in word)
+    if not word or not word[0].isupper():
+        return False
+    letters = [c for c in word if not _is_mark(c)]
+    return len(letters) >= 2 and all(c.isupper() for c in letters)
 
 
 def _cap_or_upper_at(text: str, i: int) -> int | None:
@@ -264,7 +285,7 @@ class Amount:
 
 def _number_start_ok(text: str, a: int) -> bool:
     """No letter/digit directly before, and not joined to digits before by `,`/`.`."""
-    if a > 0 and text[a - 1].isalnum():
+    if a > 0 and _wc(text[a - 1]):
         return False
     if a > 1 and text[a - 1] in ",." and text[a - 2].isdigit():
         return False
@@ -273,22 +294,28 @@ def _number_start_ok(text: str, a: int) -> bool:
 
 def _make_amount(a: int, b: int, number: str, scale: int) -> Amount | None:
     try:
-        value = Decimal(number.replace(",", "")) * scale
-    except InvalidOperation:
+        value = Fraction(number.replace(",", "")) * scale   # exact, any length
+    except (ValueError, ZeroDivisionError):
         return None
-    dollars = int(value) if value == value.to_integral_value() else None
+    dollars = value.numerator if value.denominator == 1 else None
     return Amount(a, b, dollars)
 
 
 def _end_ok(text: str, b: int) -> bool:
-    return b >= len(text) or not text[b].isalnum()
+    return b >= len(text) or not _wc(text[b])
+
+
+def _starts_with_ci(text: str, word: str, at: int) -> bool:
+    """ASCII case-insensitive `startswith`, on the original text (offsets stay exact)."""
+    piece = text[at:at + len(word)]
+    return len(piece) == len(word) and piece.isascii() and piece.lower() == word
 
 
 def _currency_amounts(text: str) -> Iterator[Amount]:
     """`$`, `US$` or `USD`, an optional space, a number, an optional scale."""
     for p in _CURRENCY_PREFIX.finditer(text):
         a = p.start()
-        if a > 0 and text[a - 1].isalnum():
+        if a > 0 and _wc(text[a - 1]):
             continue
         at = p.end()
         if text.startswith(" ", at):
@@ -299,12 +326,11 @@ def _currency_amounts(text: str) -> Iterator[Amount]:
         # Candidate endings, longest first: a scale glued to the number, a scale word
         # after one space, or no scale. The longest one that ends the amount counts.
         candidates: list[tuple[int, int]] = []
-        lower = text.lower()
         for short in _SHORT_SCALES:
-            if lower.startswith(short, n.end()):
+            if _starts_with_ci(text, short, n.end()):
                 candidates.append((n.end() + len(short), _SCALES[short]))
         for word in _WORD_SCALES:
-            if lower.startswith(" " + word, n.end()):
+            if _starts_with_ci(text, " " + word, n.end()):
                 candidates.append((n.end() + 1 + len(word), _SCALES[word]))
         candidates.append((n.end(), 1))
         for end, scale in sorted(candidates, key=lambda c: -c[0]):
@@ -350,9 +376,9 @@ def _numbers(text: str) -> list[Number]:
     out = []
     for m in _NUMBER_TOKEN.finditer(text):
         a, b = m.start(), m.end()
-        if a > 0 and (text[a - 1].isalnum()):
+        if a > 0 and _wc(text[a - 1]):
             continue
-        if b < len(text) and text[b].isalnum():
+        if b < len(text) and _wc(text[b]):
             continue
         token = m.group(0)
         if not _NUMBER_VALID.fullmatch(token):
@@ -436,7 +462,7 @@ def _suffix_after(text: str, pos: int) -> int | None:
         if not text.startswith(suffix, at):
             continue
         end = at + len(suffix)
-        if end < len(text) and text[end].isalnum():
+        if end < len(text) and _wc(text[end]):
             continue
         if best is None or end < best:
             best = end
@@ -469,7 +495,7 @@ def _left_capitalised(text: str, sep: int) -> bool:
     """Whether a capitalised word ends directly before position `sep`."""
     j = sep
     i = j
-    while i > 0 and text[i - 1].isalnum():
+    while i > 0 and _wc(text[i - 1]):
         i -= 1
     return i < j and _is_capitalised(text[i:j])
 

@@ -20,19 +20,10 @@ from .auth import authenticate
 from .builds import Researcher, start_build
 from .domains import normalise_domain
 from .errors import ApiError, invalid, json_response, malformed
+from .jsonbody import parse_json_object
 from .state import Dossier, IdemKey, IdemRecord, State, new_id
 
 _DIGITS = re.compile(r"[0-9]+")
-
-
-def parse_object(raw: bytes) -> dict[str, Any]:
-    try:
-        parsed = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError, RecursionError):
-        raise malformed("body is not valid JSON")
-    if not isinstance(parsed, dict):
-        raise malformed("body must be a JSON object")
-    return parsed
 
 
 def idempotency_key(request: Request) -> str:
@@ -93,7 +84,7 @@ class DossierApi:
         async with state.lock:
             user_id = authenticate(request, state)
             key = idempotency_key(request)
-            body = parse_object(raw)
+            body = parse_json_object(raw)
             ikey = (user_id, "POST", raw_path(request), key)
             fp = fingerprint({"domain": body["domain"]} if "domain" in body else {})
             replay = _replay(state, ikey, fp)

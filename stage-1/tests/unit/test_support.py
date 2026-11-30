@@ -167,3 +167,36 @@ def test_find_claims_skips_long_sentences():
 
 def test_supports_type_strict():
     assert not S.supports("founded_year", "Acme Robotics was founded in 2014.", "2014", D)
+
+
+# ---- fix round 1 (reviewer S4 REJECT, tester report 4, planner rulings) ----
+
+def test_scales_not_shifted_by_case_mapping():
+    d = "acme.test"
+    assert S.field_value("funding_total", "İlker says Acme raised $12 million.", d) == 12000000
+    assert S.field_value("funding_total", "İ Acme raised $3 billion in funding.", d) == 3000000000
+    assert S.field_value("funding_total", "İİ Acme raised $12M.", d) == 12000000
+
+
+def test_header_ends_only_at_an_empty_line():
+    text = "Title: x\n \nSource: Acme was founded in 1999.\n\nbody"
+    assert S.find_claims(text, "acme.test") == []
+    assert S.split_page("Kind: x\r\n\r\nAcme was founded in 1999.")[1] == "Acme was founded in 1999."
+
+
+def test_amounts_are_exact():
+    d = "acme-robotics.test"
+    assert S.field_value("funding_total", "Acme Robotics raised $1.00000000000000000000000000001.",
+                         d) is None
+    big = "99999999999999999999999999999999"
+    assert S.field_value("funding_total", f"Acme Robotics raised ${big}.", d) == int(big)
+    assert S.field_value("funding_total", "Acme Robotics raised $1.5bn.", d) == 1500000000
+
+
+def test_combining_marks_belong_to_the_word():
+    zurich = "Zürich"
+    assert S.field_value("hq_city", f"Acme Robotics is based in {zurich}.", D) == zurich
+    assert S.field_value("ceo", "Acme Robotics CEO Jörg Müller spoke.", D) == \
+        "Jörg Müller"
+    # A mark after a name match means the match is not a whole word.
+    assert S.field_value("funding_total", "Acme Roboticś raised $12M.", D) is None

@@ -344,3 +344,20 @@ def test_list_q_filters():
         assert [d["domain"] for d in r["dossiers"]] == ["alpha.test"]
         assert r["dossiers"][0]["legal_name"] is None
     run(body)
+
+
+def test_body_parser_and_whitespace_paths():
+    async def body(env):
+        err(await env.c.post("/dossiers", content=b'{"domain":"nan.test","x":NaN}',
+                             headers=env.h(env.ada, "n1")), 400, "malformed_request")
+        err(await env.c.post("/dossiers", content=b'{"domain":"a\\ud800.test"}',
+                             headers=env.h(env.ada, "n2")), 400, "malformed_request")
+        assert (await env.create("acme.test", "n3")).status_code == 202
+        for path in ("%0Aacme.test", "%20acme.test%0A", "%09ACME.test.", "acme.test%0D%0A"):
+            r = await env.c.get(f"/dossiers/{path}", headers=env.h(env.ada))
+            assert r.status_code == 200, (path, r.text)
+            assert r.json()["domain"] == "acme.test"
+        r = await env.refresh("%0Aacme.test", "n4")
+        assert r.status_code == 202
+        err(await env.get("acme.test%0Ab"), 422, "validation_failed")
+    run(body)

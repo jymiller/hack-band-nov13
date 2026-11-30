@@ -2,13 +2,13 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from typing import Any
 
 from starlette.applications import Starlette
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import Response
+from starlette.convertors import Convertor, register_url_convertor
 from starlette.routing import Route
 
 from . import auth
@@ -18,20 +18,14 @@ from .clock import parse_rfc3339
 from .dossiers_api import DossierApi
 from .errors import (ApiError, empty_response, error_response, invalid, json_response,
                      malformed)
+from .jsonbody import parse_json_object
 from .passwords import hash_password
 from .state import Data, State, User
 
 
 async def read_json_object(request: Request) -> dict[str, Any]:
-    """The request body as a JSON object, or 400 malformed_request."""
-    raw = await request.body()
-    try:
-        parsed = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError, RecursionError):
-        raise malformed("body is not valid JSON")
-    if not isinstance(parsed, dict):
-        raise malformed("body must be a JSON object")
-    return parsed
+    """The request body as a JSON object, or 400 malformed_request (see jsonbody)."""
+    return parse_json_object(await request.body())
 
 
 def require_str(body: dict, name: str) -> str:
@@ -42,6 +36,21 @@ def require_str(body: dict, name: str) -> str:
     if not isinstance(value, str):
         raise malformed(f"{name} must be a string")
     return value
+
+
+class AnyPathConvertor(Convertor):
+    """Like `path`, but also matches line breaks, so a domain written with surrounding
+    whitespace such as %0A reaches domain normalisation instead of a 404."""
+    regex = "(?s:.*)"
+
+    def convert(self, value: str) -> str:
+        return value
+
+    def to_string(self, value: str) -> str:
+        return value
+
+
+register_url_convertor("anypath", AnyPathConvertor())
 
 
 # ---- /health ----
@@ -171,7 +180,7 @@ def create_app(state: State | None = None, researcher: Researcher | None = None)
         Route("/auth/login", make_login(state), methods=["POST"]),
         Route("/dossiers", dossiers.list, methods=["GET"]),
         Route("/dossiers", dossiers.create, methods=["POST"]),
-        Route("/dossiers/{rest:path}", dossiers.by_path, methods=["GET", "POST"]),
+        Route("/dossiers/{rest:anypath}", dossiers.by_path, methods=["GET", "POST"]),
     ]
     app = Starlette(
         routes=routes,

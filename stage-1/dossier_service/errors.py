@@ -28,7 +28,11 @@ def invalid(message: str = "validation failed") -> ApiError:
 
 
 def json_response(status: int, payload: Any) -> Response:
-    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    try:
+        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    except UnicodeEncodeError:
+        # A string that is not valid Unicode: escape it rather than fail the response.
+        body = json.dumps(payload, ensure_ascii=True, separators=(",", ":")).encode("ascii")
     return Response(body, status_code=status, media_type=JSON_TYPE)
 
 

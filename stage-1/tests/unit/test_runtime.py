@@ -106,3 +106,24 @@ def test_clock_stands_still():
 
 def test_unknown_route_envelope():
     assert_error(client().get("/nope"), 404, "not_found")
+
+
+def test_non_json_constants_and_surrogates_are_400_and_change_nothing():
+    app = create_app()
+    c = TestClient(app)
+    assert c.post("/_test/reset", json=FIXTURE).status_code == 204
+    st = app.state.service
+    for raw in (b'{"now":"2026-03-01T09:00:00+00:00","x":NaN}',
+                b'{"now":"2026-03-01T09:00:00+00:00","x":Infinity}',
+                b'{"now":"2026-03-01T09:00:00+00:00","x":-Infinity}',
+                b'{"now":"2026-03-01T09:00:00+00:00","x":1e400}',
+                b'{"now":"2026-04-01T09:00:00+00:00","users":[{"id":"a","email":"a@x.com",'
+                b'"password":"\\ud800aaaaaaaa"}]}',
+                b'{"now":"2026-04-01T09:00:00+00:00","\\udfff":1}'):
+        assert_error(c.post("/_test/reset", content=raw), 400, "malformed_request")
+    assert set(st.data.users) == {"u_ada", "u_bob"}
+    assert st.clock.now().isoformat() == "2026-03-01T09:00:00+00:00"
+    # A properly paired surrogate escape is a real character and is fine.
+    ok = b'{"now":"2026-03-01T09:00:00+00:00","users":[{"id":"e","email":"e@x.com",' \
+         b'"password":"\\ud83d\\ude00aaaaaaaa"}]}'
+    assert c.post("/_test/reset", content=ok).status_code == 204
