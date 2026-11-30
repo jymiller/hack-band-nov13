@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from typing import Any
 
 from starlette.applications import Starlette
@@ -13,7 +14,8 @@ from starlette.routing import Route
 
 from . import auth
 from .auth import email_key
-from .builds import Researcher, StubResearcher
+from .builds import Researcher
+from .research import WebResearcher
 from .clock import parse_rfc3339
 from .dossiers_api import DossierApi
 from .errors import (ApiError, empty_response, error_response, invalid, json_response,
@@ -168,9 +170,16 @@ async def handle_unexpected(request: Request, exc: Exception) -> Response:
     return error_response(ApiError(500, "internal_error", "internal error"))
 
 
+def _warm_imports() -> None:
+    try:
+        import web_router  # noqa: F401
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def create_app(state: State | None = None, researcher: Researcher | None = None) -> Starlette:
     state = state or State()
-    researcher = researcher or StubResearcher()
+    researcher = researcher or WebResearcher()
     dossiers = DossierApi(state, researcher)
     routes = [
         Route("/health", health, methods=["GET"]),
@@ -182,7 +191,16 @@ def create_app(state: State | None = None, researcher: Researcher | None = None)
         Route("/dossiers", dossiers.create, methods=["POST"]),
         Route("/dossiers/{rest:anypath}", dossiers.by_path, methods=["GET", "POST"]),
     ]
+    @contextlib.asynccontextmanager
+    async def lifespan(app: Starlette):
+        # Import WebRouter in the background so the first build does not pay for it.
+        # Local imports only: no network.
+        warm = asyncio.get_running_loop().run_in_executor(None, _warm_imports)
+        yield
+        warm.cancel()
+
     app = Starlette(
+        lifespan=lifespan,
         routes=routes,
         exception_handlers={
             ApiError: handle_api_error,
