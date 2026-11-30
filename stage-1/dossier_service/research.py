@@ -7,7 +7,7 @@ A build, within an 80-unit budget:
 2. makes exactly one successful search whose query is exactly the normalised domain, and
    a few other searches whose queries name the company (domain plus a field keyword);
 3. extracts the full text of every page a search returned whose text it does not already
-   have in full;
+   have in full (a fast result of 1500 characters may have been cut);
 4. finds every prose sentence that supports a value (Appendix A, `support.py`), and every
    research claim whose citation supports the claimed value;
 5. decides each field from that evidence.
@@ -36,20 +36,20 @@ from typing import Any, Awaitable, Callable
 
 from . import support
 from .builds import BuildContext, BuildResult
-from .providers import Hit, Lost, Provider, Refused, ResearchAnswer, WebRouterProvider
+from .providers import (Hit, Lost, Provider, Refused, ResearchAnswer, TavilySearch,
+                        WebRouterProvider)
 from .state import Citation, FieldValue
 
 log = logging.getLogger(__name__)
 
 BUDGET = 80
 SEARCH_COST = {"lite": 1, "fast": 5, "deep": 15}
+TAVILY_SEARCH_COST = {"lite": 8, "fast": 16, "deep": 16}
+TAVILY_DEPTH = "deep"
 EXTRACT_COST_PER_URL = 1
 RESEARCH_COST = 25
 SEARCH_DEPTH = "fast"
 MAX_RESULTS = 10
-# A fast search answers with at most this many characters of a page's served text; a
-# text this long may be cut, so the page is extracted in full.
-FAST_TEXT_LIMIT = 1500
 # Other searches: the domain plus a keyword for each field, so the query names the company
 # and the domain ranks the company's own pages first.
 FIELD_KEYWORDS = ("CEO chief executive", "headquarters based in", "founded",
@@ -96,10 +96,16 @@ class _Page:
 
 
 class _Run:
-    def __init__(self, ctx: BuildContext, provider: Provider, timing: Timing) -> None:
+    def __init__(self, ctx: BuildContext, provider: Provider, timing: Timing,
+                 fallback: Provider | None = None) -> None:
         self.ctx = ctx
         self.provider = provider
+        self.fallback = fallback
         self.timing = timing
+        # Outcome of the attempts at the domain search: whether one was answered, and
+        # whether one went unanswered (lost) so the provider may have answered it.
+        self.domain_answered = False
+        self.domain_lost = False
         self.reserved = 0
         self.succeeded = False
         self.started = time.monotonic()
@@ -110,7 +116,8 @@ class _Run:
         return self.timing.deadline - (time.monotonic() - self.started)
 
     async def call(self, cost: int, fn: Callable[[], Awaitable[Any]], *,
-                   timeout: float, retry_lost: bool = False) -> Any | None:
+                   timeout: float, retry_lost: bool = False,
+                   on_lost: Callable[[], None] | None = None) -> Any | None:
         """Make one provider call within budget; None when skipped, refused or lost."""
         for attempt in range(MAX_ATTEMPTS):
             if not self.ctx.is_current() or self._time_left() <= 0:
@@ -134,6 +141,8 @@ class _Run:
                 # needs one search for the domain that the provider answers; other calls
                 # are not repeated.
                 self.ctx.charge(cost)
+                if on_lost is not None:
+                    on_lost()
                 if retry_lost and attempt + 1 < MAX_ATTEMPTS:
                     continue
                 return None
@@ -144,11 +153,37 @@ class _Run:
 
     # ---- steps ----
 
-    async def search(self, query: str, *, retry_lost: bool = False) -> list[Hit]:
+    async def search(self, query: str) -> list[Hit]:
         hits = await self.call(
             SEARCH_COST[SEARCH_DEPTH],
             lambda: self.provider.search(query, depth=SEARCH_DEPTH, max_results=MAX_RESULTS),
-            timeout=self.timing.call_timeout, retry_lost=retry_lost)
+            timeout=self.timing.call_timeout)
+        return hits or []
+
+    async def domain_search(self) -> list[Hit]:
+        """The one search whose query is exactly the domain. Nimble first, retried while
+        it refuses; when every Nimble attempt was refused (none can have been answered),
+        Tavily, if configured, gets the same query."""
+        domain = self.ctx.domain
+
+        def lost() -> None:
+            self.domain_lost = True
+
+        hits = await self.call(
+            SEARCH_COST[SEARCH_DEPTH],
+            lambda: self.provider.search(domain, depth=SEARCH_DEPTH, max_results=MAX_RESULTS),
+            timeout=self.timing.call_timeout, retry_lost=True, on_lost=lost)
+        if hits is not None:
+            self.domain_answered = True
+            return hits
+        if self.fallback is None or self.domain_lost:
+            return []
+        hits = await self.call(
+            TAVILY_SEARCH_COST[TAVILY_DEPTH],
+            lambda: self.fallback.search(domain, depth=TAVILY_DEPTH, max_results=MAX_RESULTS),
+            timeout=self.timing.call_timeout, retry_lost=False, on_lost=lost)
+        if hits is not None:
+            self.domain_answered = True
         return hits or []
 
     async def extract(self, url: str) -> str | None:
@@ -173,7 +208,7 @@ class _Run:
         # Reserve in this order: the research run, the domain search, then the others.
         research_task = asyncio.ensure_future(self.research())
         await asyncio.sleep(0)
-        domain_task = asyncio.ensure_future(self.search(domain, retry_lost=True))
+        domain_task = asyncio.ensure_future(self.domain_search())
         await asyncio.sleep(0)
         other_tasks = []
         for keyword in FIELD_KEYWORDS:
@@ -195,7 +230,7 @@ class _Run:
         pages: dict[str, _Page] = {}
         for hits in result_lists:
             for hit in hits:
-                complete = hit.full_text and len(hit.text) < FAST_TEXT_LIMIT
+                complete = hit.complete
                 seen = pages.get(hit.url)
                 if seen is None or (complete and not seen.complete):
                     pages[hit.url] = _Page(hit.url, hit.text, hit.provider, complete)
@@ -324,10 +359,13 @@ class WebResearcher:
             live = is_live(os.environ.get("NIMBLE_BASE_URL"))
         self.timing = Timing.for_provider(live)
         self._provider: Provider | None = None
+        self._fallback: Provider | None = None
 
     def provider(self) -> Provider:
         if self._provider is None:
-            self._provider = WebRouterProvider.create(self.timing.call_timeout)
+            router = WebRouterProvider.router(self.timing.call_timeout)
+            self._provider = WebRouterProvider(router)
+            self._fallback = TavilySearch(router) if TavilySearch.available() else None
         return self._provider
 
     async def research(self, ctx: BuildContext) -> BuildResult:
@@ -338,4 +376,4 @@ class WebResearcher:
         except Exception:  # noqa: BLE001 - e.g. no key configured: nothing was sent
             log.exception("cannot create the nimble provider")
             return BuildResult(succeeded=False)
-        return await _Run(ctx, provider, self.timing).run()
+        return await _Run(ctx, provider, self.timing, self._fallback).run()

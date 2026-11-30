@@ -50,7 +50,7 @@ class FakeProvider:
         for url, text in PAGES.items():
             body = text + (" pad" * 600 if self.long_text else "")
             hits.append(Hit(url=url, title="t", text=body[:1500], provider="nimble",
-                            full_text=True))
+                            full_text=True, complete=len(body) < 1500))
         return hits[:max_results]
 
     async def extract(self, urls):
@@ -223,3 +223,40 @@ def test_slow_calls_are_cut_at_the_hard_end_and_charged():
     assert _time.monotonic() - t < 2
     # Seven searches were cut (lost: charged), the research run answered (25).
     assert result.succeeded and ctx.spent == 25 + 5 * 7 <= BUDGET
+
+
+
+class FakeTavily:
+    name = "tavily"
+
+    def __init__(self):
+        self.calls = []
+
+    async def search(self, query, depth, max_results):
+        self.calls.append((query, depth))
+        return [Hit(url=u, title="t", text=t, provider="tavily", full_text=True, complete=True)
+                for u, t in PAGES.items()]
+
+
+def test_tavily_takes_the_domain_search_when_nimble_refuses_it():
+    p = FakeProvider(refuse={"search"})
+    tv = FakeTavily()
+    ctx = Ctx()
+    timing = Timing(call_timeout=2, research_timeout=2, deadline=5, hard_end=10)
+    run = _Run(ctx.make(), p, timing, tv)
+    import time as _t
+    t = _t.monotonic()
+    result = asyncio.run(run.run())
+    assert tv.calls == [(D, "deep")]
+    assert result.succeeded and values(result)["founded_year"] == 2014
+    assert {c.provider for f in result.fields.values() for c in f.citations} == {"tavily"}
+    assert ctx.spent == 25 + 16
+    assert _t.monotonic() - t < 6
+
+
+def test_no_tavily_after_a_lost_domain_search():
+    p = FakeProvider(lose={"search"})
+    tv = FakeTavily()
+    ctx = Ctx()
+    asyncio.run(_Run(ctx.make(), p, Timing(2, 2, 5, 10), tv).run())
+    assert tv.calls == []

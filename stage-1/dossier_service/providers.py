@@ -27,6 +27,8 @@ class Hit:
     # True when `text` is the page's served text from its start (possibly cut at a
     # length limit), False when it is a snippet of the prose.
     full_text: bool
+    # True when `text` is known to be the page's whole served text.
+    complete: bool = False
 
 
 @dataclass
@@ -117,6 +119,10 @@ def _classify(exc: BaseException) -> Exception:
     return Lost(str(exc))
 
 
+# Nimble's fast depth answers with at most this many characters of a page's served text.
+NIMBLE_FAST_LIMIT = 1500
+
+
 class WebRouterProvider:
     """nimble through WebRouter, with the SDK's own retries switched off so one call is
     exactly one request, and no automatic provider choice or fallback."""
@@ -127,13 +133,20 @@ class WebRouterProvider:
         self.router = router
 
     @staticmethod
-    def create(call_timeout: float) -> "WebRouterProvider":
+    def router(call_timeout: float) -> Any:
+        import os
+
         from web_router import AsyncWebRouter
 
-        router = AsyncWebRouter("nimble", provider_config={
-            "nimble": {"max_retries": 0, "timeout": call_timeout},
-        })
-        return WebRouterProvider(router)
+        config: dict[str, Any] = {"nimble": {"max_retries": 0, "timeout": call_timeout}}
+        tavily_base = os.environ.get("TAVILY_BASE_URL")
+        if tavily_base:
+            config["tavily"] = {"api_base_url": tavily_base, "timeout": call_timeout}
+        return AsyncWebRouter("nimble", provider_config=config)
+
+    @staticmethod
+    def create(call_timeout: float) -> "WebRouterProvider":
+        return WebRouterProvider(WebRouterProvider.router(call_timeout))
 
     async def search(self, query: str, depth: str, max_results: int) -> list[Hit]:
         try:
@@ -147,7 +160,9 @@ class WebRouterProvider:
             if not result.url or not isinstance(text, str):
                 continue
             hits.append(Hit(url=result.url, title=result.title or "", text=text,
-                            provider="nimble", full_text=depth in ("fast", "deep")))
+                            provider="nimble", full_text=depth in ("fast", "deep"),
+                            complete=depth == "deep" or (depth == "fast"
+                                                         and len(text) < NIMBLE_FAST_LIMIT)))
         return hits
 
     async def extract(self, urls: Sequence[str]) -> dict[str, str]:
@@ -194,6 +209,39 @@ class WebRouterProvider:
                 if isinstance(excerpt, str) and excerpt.strip():
                     citations.append(ResearchCitation(field=name, url=cite.url, snippet=excerpt))
         return ResearchAnswer(provider="nimble", values=dict(values), citations=citations)
+
+
+class TavilySearch:
+    """Tavily search through WebRouter, used only when Nimble refuses the domain search.
+
+    Deep depth: each result carries the page's whole served text (`raw_content`)."""
+
+    name = "tavily"
+
+    def __init__(self, router: Any) -> None:
+        self.router = router
+
+    @staticmethod
+    def available() -> bool:
+        import os
+
+        return bool(os.environ.get("TAVILY_API_KEY")) and bool(os.environ.get("TAVILY_BASE_URL"))
+
+    async def search(self, query: str, depth: str, max_results: int) -> list[Hit]:
+        try:
+            response = await self.router.search(query, provider="tavily", search_depth=depth,
+                                                max_results=max_results, data_apis=False)
+        except Exception as exc:  # noqa: BLE001
+            raise _classify(exc) from exc
+        hits = []
+        for result in response.results:
+            text = result.content or ""
+            if not result.url or not isinstance(text, str) or not text:
+                continue
+            whole = depth == "deep" and text != (result.description or "")
+            hits.append(Hit(url=result.url, title=result.title or "", text=text,
+                            provider="tavily", full_text=whole, complete=whole))
+        return hits
 
 
 def _no_page(exc: BaseException) -> bool:
