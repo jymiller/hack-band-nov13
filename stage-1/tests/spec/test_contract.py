@@ -170,3 +170,32 @@ def test_list_query_validation(api, q):
                                "zzz=1", "q=", "limit=007"])
 def test_list_query_ok(api, q):
     assert api.req("GET", f"/dossiers?{q}").status_code == 200
+
+
+@pytest.mark.parametrize("body", [
+    b'{"email":"s@example.com","password":"\\ud800aaaaaaaa","display_name":"S"}',
+    b'{"email":"s@example.com","password":"password1","display_name":"\\ud800"}',
+    b'{"email":"s\\udfff@example.com","password":"password1","display_name":"S"}',
+    b'{"email":"s@example.com","password":"password1","display_name":"S","x":NaN}',
+    b'{"email":"s@example.com","password":"password1","display_name":"S","x":Infinity}',
+    b'\xff\xfe{', b'{"email":' + b"[" * 100000, b'{"x":' + b"1" * 10000 + b'}'])
+def test_hostile_bodies_never_5xx(api, body):
+    for path, who in (("/auth/signup", None), ("/auth/login", None), ("/dossiers", "ada")):
+        r = api.req("POST", path, who, key="h", content=body, headers=JSON, timeout=10)
+        assert r.status_code < 500, r.text
+    api.export()  # whatever was accepted must still serialise
+
+
+def test_paired_surrogate_is_a_character(api):
+    r = api.req("POST", "/auth/signup", None, headers=JSON, content=(
+        b'{"email":"p@example.com","password":"password1","display_name":"\\ud83d\\ude00"}'))
+    assert r.status_code == 201 and r.json()["display_name"] == "\U0001F600", r.text
+
+
+@pytest.mark.parametrize("path", ["/dossiers/%0Aacme.test%0A", "/dossiers/%20acme.test",
+                                  "/dossiers/%00", "/dossiers/%FF"])
+def test_odd_paths(api, path):
+    r = api.req("GET", path)
+    assert r.status_code in (404, 422), r.text
+    if "acme" in path:  # surrounding whitespace is removed, so this is just an unknown domain
+        assert r.json()["error"]["code"] == "not_found", r.text
