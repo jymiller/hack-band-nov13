@@ -1,6 +1,8 @@
 """§1, §4 evidence, §8 builds, §9 cost, Appendix A (black box through the service)."""
 import json
+import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -15,26 +17,28 @@ SAMPLE_DOMAINS = sorted(p.name[:-5] for p in SAMPLE.glob("*.test.json"))
 KEY = json.loads((SAMPLE / "key.json").read_text())
 
 
-def check_citations(d, web, corpus_dir=None):
+def prose_of(served_text):
+    """The part of a served text after its header lines, if it has any."""
+    if re.match(r"[A-Z][A-Za-z]*(-[A-Z][A-Za-z]*)*: ", served_text):
+        return served_text.partition("\n\n")[2]
+    return served_text
+
+
+def check_citations(d, web):
     served = {}
     for c in web.log():
         for s in c.get("served") or []:
-            served.setdefault((c["provider"], s["url"]), []).append(appendix.collapse(s["text"]))
+            served.setdefault((c["provider"], s["url"]), []).append(
+                appendix.collapse(prose_of(s["text"])))
     for name, field in d["fields"].items():
         for cit in field["citations"]:
             x = cit["excerpt"]
             assert 1 <= len(x) <= 500, (name, len(x))
             texts = served.get((cit["provider"], cit["url"]), [])
-            hit = [t for t in texts if appendix.collapse(x) in t]
-            assert hit, f"{name}: excerpt not served by {cit['provider']} for {cit['url']}: {x!r}"
+            assert any(appendix.collapse(x) in t for t in texts), \
+                f"{name}: excerpt not in prose served by {cit['provider']} for {cit['url']}: {x!r}"
             assert appendix.supports(x, name, field["value"], d["domain"]), \
                 f"{name}={field['value']!r} not supported by {x!r}"
-            if corpus_dir:
-                pages = json.loads((corpus_dir / f"{d['domain']}.json").read_text())["pages"]
-                prose = [appendix.collapse(p["text"]) for c in
-                         corpus_dir.glob("*.test.json")
-                         for p in json.loads(c.read_text())["pages"] if p["url"] == cit["url"]]
-                assert any(appendix.collapse(x) in t for t in prose), f"not from prose: {x!r}"
 
 
 def check_cost(d, web, domain):
@@ -65,7 +69,7 @@ def test_sample_company(api, web, domain):
     started = time.time()
     d = api.build(domain)
     assert d["state"] == "ready" and time.time() - started < 10
-    check_citations(d, web, SAMPLE)
+    check_citations(d, web)
     check_cost(d, web, domain)
     exp = expected_for(domain, 0)
     if exp:
@@ -166,7 +170,7 @@ def test_refresh_spend_accumulates(api, web):
     assert d["spent_units"] == sum(c["cost"] for c in web.log())
 
 
-@pytest.mark.parametrize("mode", ["error", "rate_limit"])
+@pytest.mark.parametrize("mode", ["error"])
 def test_all_providers_refuse(api, web, mode):
     good = api.build("windrush-bakery.test")
     web.reset()
@@ -197,18 +201,30 @@ def test_partial_faults(api, web, methods, providers, mode):
     web.fault(methods, mode, providers)
     api.create("windrush-bakery.test")
     d = api.wait("windrush-bakery.test", 20)
-    check_citations(d, web, SAMPLE)
+    check_citations(d, web)
     log = web.log()
     assert d["spent_units"] == sum(c["cost"] for c in log) <= 80
     ok = [c for c in log if c["method"] == "search" and c["status"] == 200
           and c["query"] == "windrush-bakery.test"]
+    # Tavily is optional, so a permanent Nimble search error may leave no domain search at all.
     domain_search_possible = not ("search" in methods and mode != "throttle"
-                                  and len(providers) == 2)
+                                  and "nimble" in providers)
     if d["state"] == "ready" and domain_search_possible and mode != "rate_limit":
         assert len(ok) == 1, [(c["provider"], c["query"], c["status"]) for c in log]
     assert len(ok) <= 1
     if any(c["status"] < 400 for c in log):
         assert d["state"] == "ready", d["state"]
+
+
+def test_always_rate_limited(api, web):
+    """The mock answers 429, 429, 429, then once normally: refusals stay free, spend matches."""
+    web.fault(["search", "extract", "research"], "rate_limit")
+    api.create("windrush-bakery.test")
+    d = api.wait("windrush-bakery.test", 30)
+    check_citations(d, web)
+    log = web.log()
+    assert d["spent_units"] == sum(c["cost"] for c in log) <= 80
+    assert d["state"] == ("ready" if any(c["status"] < 400 for c in log) else "failed")
 
 
 def test_nimble_alone(api, web):
@@ -261,3 +277,22 @@ def test_connection_failures_are_charged(api, web, methods):
     assert d["spent_units"] == answered + lost, detail
     if len(methods) == 3:
         assert d["state"] == "failed", d
+
+
+@pytest.mark.parametrize("delay", [None, 0.9])
+def test_fifty_builds_at_once(api, web, delay):
+    web.reset("gen")
+    if delay:
+        web.fault(["search", "extract", "research"], "delay", seconds=delay)
+    chosen = [(i, cases.domain_for(i, c[0])) for i, c in enumerate(cases.CASES)][:50]
+    start = time.time()
+    with ThreadPoolExecutor(50) as pool:
+        rs = list(pool.map(lambda x: api.create(x[1]), chosen))
+    assert all(r.status_code == 202 for r in rs)
+    for i, domain in chosen:
+        d = api.wait(domain, max(0.1, start + 10 - time.time()))
+        assert d["state"] == "ready" and d["spent_units"] <= 80, d
+        cid, field, want, _ = cases.CASES[i]
+        if isinstance(want, str):
+            want = want.replace("{N}", cases.company_name(domain)).replace("{D}", domain)
+        assert d["fields"][field]["value"] == want, (cid, d["fields"][field])
