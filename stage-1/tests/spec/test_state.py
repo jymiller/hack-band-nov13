@@ -246,3 +246,22 @@ def test_import_corrupted_state_never_breaks(api):
             api.export()
     assert tried > 100
     assert not broke, (len(broke), broke[:25])
+
+
+def test_own_export_with_awkward_values_is_accepted(api, web):
+    """§10: an unchanged export is accepted, whatever the service let in."""
+    users = [{"id": "u" * 40, "email": "ada@example.com", "password": "correct horse",
+              "display_name": "Ada"}]
+    api.reset(users=users)
+    domains = ["www.www.quillmate.test", "www.www.test",
+               "WWW." + ".".join(["a" * 63] * 3 + ["b" * 61])]
+    for i, domain in enumerate(domains):
+        r = api.create(domain, key="k" * 255 if i == 0 else f"key {i}")
+        assert r.status_code == 202, r.text
+        api.wait(domain.strip())  # the path is normalised too, so keep the doubled www.
+    api.req("POST", "/auth/signup", None, json={
+        "email": "Zoë@exämple.test", "password": "pässword\u0000x",
+        "display_name": "\U0001F600" * 100})
+    snap = api.export()
+    assert api.import_(snap).status_code == 204
+    assert api.export() == snap
