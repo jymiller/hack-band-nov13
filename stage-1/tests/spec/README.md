@@ -1,6 +1,7 @@
 # Spec checks (tester-owned)
 
-Black-box checks written from stage-1.md. They never import the service.
+Checks written from stage-1.md. All are black-box except `test_support_module.py`, which calls
+the public functions of `dossier_service.support` (skipped when that module is absent).
 
 Needs: the harness venv (pytest, httpx) and the kickoff mock web (used read-only as the fake provider).
 

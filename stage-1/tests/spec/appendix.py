@@ -20,9 +20,10 @@ NEGATING = ["in talks to", "plans to", "planning to", "wants to", "expects to", 
 RANGES = [(1, 10), (11, 50), (51, 200), (201, 500), (501, 1000), (1001, 5000), (5001, 10000)]
 B, A = r"(?<![^\W_])", r"(?![^\W_])"          # no letter or digit before / after
 NUM = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
+WHOLE = r"(?<!\d[.,])(?:" + NUM + r")(?![.,]?\d)"      # not a piece of a longer digit run
 AMOUNT = re.compile(
-    B + r"(?:(?:US\$|\$|USD) ?(?P<n1>" + NUM + r")(?:(?P<s1>k|mn|m|bn)| (?P<w1>thousand|million|billion))?"
-    r"|(?P<n2>" + NUM + r")(?: (?P<w2>thousand|million|billion))? (?:US )?dollars)" + A, re.I)
+    B + r"(?:(?:US\$|\$|USD) ?(?P<n1>" + WHOLE + r")(?:(?P<s1>k|mn|m|bn)| (?P<w1>thousand|million|billion))?"
+    r"|(?P<n2>" + WHOLE + r")(?: (?P<w2>thousand|million|billion))? (?:US )?dollars)" + A, re.I)
 SCALE = {"k": 10**3, "thousand": 10**3, "m": 10**6, "mn": 10**6, "million": 10**6,
          "bn": 10**9, "billion": 10**9}
 
@@ -96,6 +97,9 @@ def values(s, field, domain):
                 if s[m.end():m.end() + 1] != " ":
                     continue
                 i, words = m.end() + 1, None
+                last = m.group().split(" ")[-1]
+                if is_cap(last):  # "Based In Lisbon": the place would sit inside a longer run
+                    continue
                 end = i
                 while True:
                     w = re.match(r"[^\W\d_]+", s[end:])
