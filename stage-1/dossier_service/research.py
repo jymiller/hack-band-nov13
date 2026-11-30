@@ -45,7 +45,7 @@ log = logging.getLogger(__name__)
 BUDGET = 80
 SEARCH_COST = {"lite": 1, "fast": 5, "deep": 15}
 TAVILY_SEARCH_COST = {"lite": 8, "fast": 16, "deep": 16}
-TAVILY_DEPTH = "deep"
+TAVILY_DEPTH = "lite"
 EXTRACT_COST_PER_URL = 1
 RESEARCH_COST = 25
 SEARCH_DEPTH = "fast"
@@ -73,9 +73,11 @@ class Timing:
             # still has at least 45 s before the 285 s hard end.
             return Timing(call_timeout=60.0, research_timeout=240.0, deadline=240.0,
                           hard_end=285.0)
-        # The mock web may delay an answer by up to 10 s; waiting longer than that means
-        # a call is never abandoned while its answer is still coming.
-        return Timing(call_timeout=12.0, research_timeout=12.0, deadline=8.0, hard_end=25.0)
+        # Other endpoints (the mock web): calls that answer within a second finish a
+        # build in a few seconds, and slower providers are not cut off early -- the 10 s
+        # bound of §8 is not a deadline for them. The mock may delay an answer by up to
+        # 10 s, so a call is never abandoned while its answer is still coming.
+        return Timing(call_timeout=15.0, research_timeout=60.0, deadline=60.0, hard_end=90.0)
 
 
 @dataclass
@@ -92,7 +94,8 @@ class _Page:
     url: str
     text: str
     provider: str
-    complete: bool
+    complete: bool      # text is the page's whole served text
+    has_header: bool    # text starts where the served text starts (header lines first)
 
 
 class _Run:
@@ -217,13 +220,13 @@ class _Run:
         try:
             result_lists = [await domain_task] + [await t for t in other_tasks]
             pages = self._merge(result_lists)
-            await self._complete(pages)
             answer = await research_task
+            cited = await self._complete(pages, answer)
         finally:
             for task in [research_task, domain_task, *other_tasks]:
                 if not task.done():
                     task.cancel()
-        evidence = self._page_evidence(pages) + self._research_evidence(answer)
+        evidence = self._page_evidence(pages) + self._research_evidence(answer, pages, cited)
         return BuildResult(succeeded=self.succeeded, fields=decide(evidence))
 
     def _merge(self, result_lists: list[list[Hit]]) -> list[_Page]:
@@ -233,18 +236,31 @@ class _Run:
                 complete = hit.complete
                 seen = pages.get(hit.url)
                 if seen is None or (complete and not seen.complete):
-                    pages[hit.url] = _Page(hit.url, hit.text, hit.provider, complete)
+                    pages[hit.url] = _Page(hit.url, hit.text, hit.provider, complete,
+                                           hit.full_text)
         return list(pages.values())
 
-    async def _complete(self, pages: list[_Page]) -> None:
-        """Extract every page whose full text the searches did not return, within budget."""
+    async def _complete(self, pages: list[_Page],
+                        answer: ResearchAnswer | None) -> dict[str, str]:
+        """Extract, within budget, every page a search returned whose whole text the
+        build does not have, then every page a research claim cites that the build has
+        not gathered (to check the claim's excerpt against it). Returns the texts of
+        those cited pages by URL."""
         todo = [p for p in pages if not p.complete]
-        texts = await asyncio.gather(*(self.extract(p.url) for p in todo))
-        for page, text in zip(todo, texts):
+        have = {p.url for p in pages}
+        cited_urls: list[str] = []
+        for c in (answer.citations if answer else []):
+            if c.url not in have and c.url not in cited_urls:
+                cited_urls.append(c.url)
+        texts = await asyncio.gather(*(self.extract(p.url) for p in todo),
+                                     *(self.extract(u) for u in cited_urls))
+        for page, text in zip(todo, texts[:len(todo)]):
             if text is not None:
                 page.text = text
                 page.provider = self.provider.name
                 page.complete = True
+                page.has_header = True
+        return {u: t for u, t in zip(cited_urls, texts[len(todo):]) if t is not None}
 
     def _page_evidence(self, pages: list[_Page]) -> list[Evidence]:
         out = []
@@ -254,14 +270,23 @@ class _Run:
                 # The text may stop mid-sentence: keep only whole lines.
                 cut = max(text.rfind("\n"), 0)
                 text = text[:cut]
-            for claim in support.find_claims(text, self.ctx.domain, has_header=True):
+            for claim in support.find_claims(text, self.ctx.domain,
+                                             has_header=page.has_header):
                 out.append(Evidence(claim.field, claim.value, page.url, claim.excerpt,
                                     page.provider))
         return out
 
-    def _research_evidence(self, answer: ResearchAnswer | None) -> list[Evidence]:
+    def _research_evidence(self, answer: ResearchAnswer | None, pages: list[_Page],
+                           cited_texts: dict[str, str]) -> list[Evidence]:
+        """Research claims whose own excerpt supports the claimed value. When the build
+        has the cited page's whole text, the excerpt must also be one whole prose
+        sentence of that page: a header line, or a fragment cut from a longer sentence
+        (which could drop a negation), is not a citation."""
         if answer is None:
             return []
+        whole = {p.url: p.text for p in pages if p.complete}
+        whole.update(cited_texts)
+        sentences: dict[str, set[str]] = {}
         out = []
         for cited in answer.citations:
             if cited.field not in support.FIELDS:
@@ -272,8 +297,16 @@ class _Run:
             excerpt = support.collapse_ws(cited.snippet).strip()
             if not (1 <= len(excerpt) <= 500):
                 continue
-            if support.supports(cited.field, excerpt, claimed, self.ctx.domain):
-                out.append(Evidence(cited.field, claimed, cited.url, excerpt, answer.provider))
+            if not support.supports(cited.field, excerpt, claimed, self.ctx.domain):
+                continue
+            if cited.url in whole:
+                if cited.url not in sentences:
+                    prose = support.split_page(whole[cited.url])[1]
+                    sentences[cited.url] = {support.collapse_ws(x)
+                                            for x in support.prose_sentences(prose)}
+                if excerpt not in sentences[cited.url]:
+                    continue
+            out.append(Evidence(cited.field, claimed, cited.url, excerpt, answer.provider))
         return out
 
 

@@ -156,13 +156,21 @@ class WebRouterProvider:
             raise _classify(exc) from exc
         hits = []
         for result in response.results:
-            text = result.content or result.description or ""
-            if not result.url or not isinstance(text, str):
+            if not result.url:
                 continue
-            hits.append(Hit(url=result.url, title=result.title or "", text=text,
-                            provider="nimble", full_text=depth in ("fast", "deep"),
-                            complete=depth == "deep" or (depth == "fast"
-                                                         and len(text) < NIMBLE_FAST_LIMIT)))
+            body = result.content if isinstance(result.content, str) else ""
+            if body and depth in ("fast", "deep"):
+                # The page's served text from its start, whole at deep depth and at fast
+                # depth when it is shorter than the fast limit.
+                hits.append(Hit(url=result.url, title=result.title or "", text=body,
+                                provider="nimble", full_text=True,
+                                complete=depth == "deep" or len(body) < NIMBLE_FAST_LIMIT))
+            else:
+                # Only a snippet of the prose: never taken as the whole page.
+                snippet = body or (result.description if isinstance(result.description, str)
+                                   else "")
+                hits.append(Hit(url=result.url, title=result.title or "", text=snippet,
+                                provider="nimble", full_text=False, complete=False))
         return hits
 
     async def extract(self, urls: Sequence[str]) -> dict[str, str]:
@@ -212,9 +220,7 @@ class WebRouterProvider:
 
 
 class TavilySearch:
-    """Tavily search through WebRouter, used only when Nimble refuses the domain search.
-
-    Deep depth: each result carries the page's whole served text (`raw_content`)."""
+    """Tavily search through WebRouter, used only when Nimble refuses the domain search."""
 
     name = "tavily"
 
@@ -238,6 +244,7 @@ class TavilySearch:
             text = result.content or ""
             if not result.url or not isinstance(text, str) or not text:
                 continue
+            # lite and fast carry a snippet of the prose; deep adds the whole served text.
             whole = depth == "deep" and text != (result.description or "")
             hits.append(Hit(url=result.url, title=result.title or "", text=text,
                             provider="tavily", full_text=whole, complete=whole))

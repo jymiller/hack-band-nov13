@@ -227,6 +227,7 @@ def test_slow_calls_are_cut_at_the_hard_end_and_charged():
 
 
 class FakeTavily:
+    """Tavily lite: a snippet of each page's prose."""
     name = "tavily"
 
     def __init__(self):
@@ -234,24 +235,34 @@ class FakeTavily:
 
     async def search(self, query, depth, max_results):
         self.calls.append((query, depth))
-        return [Hit(url=u, title="t", text=t, provider="tavily", full_text=True, complete=True)
-                for u, t in PAGES.items()]
+        return [Hit(url=u, title="t", text=t.split("\n\n", 1)[1], provider="tavily",
+                    full_text=False, complete=False) for u, t in PAGES.items()]
 
 
 def test_tavily_takes_the_domain_search_when_nimble_refuses_it():
-    p = FakeProvider(refuse={"search"})
+    p = FakeProvider(refuse={"search", "extract"})
     tv = FakeTavily()
     ctx = Ctx()
     timing = Timing(call_timeout=2, research_timeout=2, deadline=5, hard_end=10)
-    run = _Run(ctx.make(), p, timing, tv)
     import time as _t
     t = _t.monotonic()
-    result = asyncio.run(run.run())
-    assert tv.calls == [(D, "deep")]
+    result = asyncio.run(_Run(ctx.make(), p, timing, tv).run())
+    assert tv.calls == [(D, "lite")]
+    # Snippets are prose (no header); the last line of each is dropped as maybe cut.
     assert result.succeeded and values(result)["founded_year"] == 2014
     assert {c.provider for f in result.fields.values() for c in f.citations} == {"tavily"}
-    assert ctx.spent == 25 + 16
-    assert _t.monotonic() - t < 6
+    assert ctx.spent == 25 + 8
+    assert _t.monotonic() - t < 9
+
+
+def test_tavily_pages_are_extracted_when_nimble_extract_works():
+    p = FakeProvider(refuse={"search"})
+    tv = FakeTavily()
+    ctx = Ctx()
+    result = asyncio.run(_Run(ctx.make(), p, Timing(2, 2, 5, 10), tv).run())
+    assert len([c for c in p.calls if c[0] == "extract"]) == len(PAGES)
+    assert ctx.spent == 25 + 8 + len(PAGES)
+    assert values(result)["ceo"] == "Dana Ruiz"
 
 
 def test_no_tavily_after_a_lost_domain_search():
@@ -260,3 +271,70 @@ def test_no_tavily_after_a_lost_domain_search():
     ctx = Ctx()
     asyncio.run(_Run(ctx.make(), p, Timing(2, 2, 5, 10), tv).run())
     assert tv.calls == []
+
+
+
+class OnePage(FakeProvider):
+    def __init__(self, page, extract_text=None, search_delay=0.0, **kw):
+        super().__init__(**kw)
+        self.page = page
+        self.extract_text = extract_text
+        self.search_delay = search_delay
+
+    async def search(self, query, depth, max_results):
+        self.calls.append(("search", query, depth))
+        await asyncio.sleep(self.search_delay)
+        return [Hit("https://acme-robotics.test/a", "t", self.page[:1500], "nimble", True,
+                    complete=len(self.page) < 1500)]
+
+    async def extract(self, urls):
+        self.calls.append(("extract", tuple(urls)))
+        return {u: self.extract_text for u in urls if self.extract_text is not None}
+
+
+def _claim(field, snippet, value, url="https://acme-robotics.test/a"):
+    return dict(research_values={field: value},
+                research_citations=[ResearchCitation(field, url, snippet)])
+
+
+def test_research_claim_from_a_header_line_is_rejected():
+    page = "Kind: news\nHeadline: Acme Robotics raised $99M.\n\nNothing here."
+    p = OnePage(page, **_claim("funding_total", "Headline: Acme Robotics raised $99M.", 99000000))
+    result, _ = build(p)
+    assert "funding_total" not in values(result)
+
+
+def test_research_claim_cut_from_a_negated_sentence_is_rejected():
+    for page, snippet in (("It is not true that Acme Robotics raised $12M.", "Acme Robotics raised $12M."),
+                          ("Acme Robotics raised $12M, reportedly.", "Acme Robotics raised $12M,")):
+        p = OnePage("Kind: own\n\n" + page, **_claim("funding_total", snippet, 12000000))
+        result, _ = build(p)
+        assert "funding_total" not in values(result), page
+
+
+def test_research_claim_on_an_ungathered_page_is_checked_by_extract():
+    careers = "https://acme-robotics.test/careers"
+    page = "Kind: own\n\nAcme Robotics was founded in 2014."
+    hidden = "Kind: own\n\nWe hire. Acme Robotics has 1,575 employees.\nOther text."
+    p = OnePage(page, extract_text=hidden,
+                **_claim("headcount_range", "Acme Robotics has 1,575 employees.", "1001-5000",
+                         careers))
+    result, ctx = build(p)
+    assert values(result)["headcount_range"] == "1001-5000"
+    assert ("extract", (careers,)) in p.calls
+    # A fragment of a sentence on that page would be rejected.
+    p = OnePage(page, extract_text="Kind: own\n\nAcme Robotics might have 1,575 employees.",
+                **_claim("headcount_range", "Acme Robotics has 1,575 employees.", "1001-5000",
+                         careers))
+    result, _ = build(p)
+    assert "headcount_range" not in values(result)
+
+
+def test_slow_search_still_extracts_a_long_page():
+    full = "Kind: own\n\n" + "x " * 900 + "\nAcme Robotics was founded in 2014.\n"
+    p = OnePage(full, extract_text=full, search_delay=1.5)
+    result, ctx = build(p, Timing(call_timeout=5, research_timeout=5, deadline=60,
+                                  hard_end=90))
+    assert values(result)["founded_year"] == 2014
+    assert any(c[0] == "extract" for c in p.calls)
+    assert Timing.for_provider(False).deadline >= 60
