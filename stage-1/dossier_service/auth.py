@@ -10,9 +10,9 @@ from starlette.responses import Response
 
 from .errors import ApiError, invalid, json_response, malformed
 from .passwords import hash_password, verify_password
-from .state import State, User
+from .state import State, User, new_id
 
-_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+$")
+_EMAIL = re.compile(r"[^@\s]+@[^@\s]+")
 # A hash of a random password, verified against on unknown emails so that a login
 # takes the same time whether or not the email exists.
 _DUMMY_HASH: str | None = None
@@ -27,10 +27,7 @@ def new_token() -> str:
 
 
 def new_user_id(state: State) -> str:
-    while True:
-        uid = "u_" + secrets.token_hex(8)
-        if uid not in state.data.users:
-            return uid
+    return new_id("u", state.data.users)
 
 
 def unauthenticated() -> ApiError:
@@ -71,7 +68,7 @@ async def signup(state: State, body: dict) -> Response:
     email = _field(body, "email")
     password = _field(body, "password")
     display_name = _field(body, "display_name")
-    if not _EMAIL.match(email):
+    if not _EMAIL.fullmatch(email):
         raise invalid("email must be of the form local@domain")
     if len(password) < 8:
         raise invalid("password must be at least 8 characters")

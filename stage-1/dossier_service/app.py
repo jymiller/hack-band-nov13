@@ -13,7 +13,9 @@ from starlette.routing import Route
 
 from . import auth
 from .auth import email_key
+from .builds import Researcher, StubResearcher
 from .clock import parse_rfc3339
+from .dossiers_api import DossierApi
 from .errors import (ApiError, empty_response, error_response, invalid, json_response,
                      malformed)
 from .passwords import hash_password
@@ -157,14 +159,19 @@ async def handle_unexpected(request: Request, exc: Exception) -> Response:
     return error_response(ApiError(500, "internal_error", "internal error"))
 
 
-def create_app(state: State | None = None) -> Starlette:
+def create_app(state: State | None = None, researcher: Researcher | None = None) -> Starlette:
     state = state or State()
+    researcher = researcher or StubResearcher()
+    dossiers = DossierApi(state, researcher)
     routes = [
         Route("/health", health, methods=["GET"]),
         Route("/_test/reset", make_reset(state), methods=["POST"]),
         Route("/_test/clock", make_clock(state), methods=["POST"]),
         Route("/auth/signup", make_signup(state), methods=["POST"]),
         Route("/auth/login", make_login(state), methods=["POST"]),
+        Route("/dossiers", dossiers.list, methods=["GET"]),
+        Route("/dossiers", dossiers.create, methods=["POST"]),
+        Route("/dossiers/{rest:path}", dossiers.by_path, methods=["GET", "POST"]),
     ]
     app = Starlette(
         routes=routes,
