@@ -10,13 +10,13 @@ import re
 from datetime import datetime, timezone
 
 _RFC3339 = re.compile(
-    r"^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$"
+    r"\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})", re.ASCII
 )
 
 
 def parse_rfc3339(text: str) -> datetime | None:
     """An aware datetime for an RFC 3339 timestamp with an explicit offset, else None."""
-    if not isinstance(text, str) or not _RFC3339.match(text):
+    if not isinstance(text, str) or not _RFC3339.fullmatch(text):
         return None
     norm = text[:10] + "T" + text[11:]
     if norm[-1] in "Zz":
