@@ -155,3 +155,25 @@ def test_service_accepts_its_own_export_after_any_reset():
         assert (await env.c.post("/_test/import", json=doc)).status_code == 204
         assert await export(env) == doc
     run(body)
+
+
+def test_own_export_with_www_domains_and_long_domains_imports():
+    long = ".".join(["a" * 63, "b" * 63, "c" * 63, "d" * 56]) + ".test"   # 253 chars, the maximum
+    assert len(long) == 253
+
+    async def body(env):
+        for i, (raw, stored) in enumerate((("www.www.acme.test", "www.acme.test"),
+                                           ("www.www.test", "www.test"),
+                                           ("WWW." + long.upper(), long))):
+            r = await env.create(raw, f"k{i}")
+            assert r.status_code == 202 and r.json()["domain"] == stored, r.text
+        await env.settle()
+        doc = await export(env)
+        assert (await env.c.post("/_test/import", json=doc)).status_code == 204
+        assert await export(env) == doc
+        import copy
+        for bad in ("Acme.test", "acme.test.", " acme.test", "acme", "a_b.test", "www." + "x" * 250 + ".test"):
+            b = copy.deepcopy(doc)
+            b["state"]["dossiers"][0]["domain"] = bad
+            err(await env.c.post("/_test/import", json=b), 422, "validation_failed")
+    run(body)

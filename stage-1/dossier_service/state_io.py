@@ -158,7 +158,10 @@ def _import_state(document: dict) -> Data:
         if len(did) > 64 or did in data.dossiers:
             raise invalid("dossier ids must be unique and at most 64 characters")
         domain = _str(d.get("domain"), "dossier domain")
-        if normalise_domain(domain) != domain or domain in data.dossiers_by_domain:
+        # A stored domain is the result of normalisation, which strips only one leading
+        # "www." -- so "www.acme.test" (from "www.www.acme.test") is a valid stored domain.
+        # It is valid exactly when normalising "www." + it gives it back.
+        if normalise_domain("www." + domain) != domain or domain in data.dossiers_by_domain:
             raise invalid("dossier domains must be normalised and unique")
         outcome = d.get("state")
         if not isinstance(outcome, str) or outcome not in ("ready", "failed"):
