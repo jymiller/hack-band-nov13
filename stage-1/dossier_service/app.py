@@ -11,6 +11,8 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
 
+from . import auth
+from .auth import email_key
 from .clock import parse_rfc3339
 from .errors import (ApiError, empty_response, error_response, invalid, json_response,
                      malformed)
@@ -72,7 +74,7 @@ def parse_fixture(body: dict) -> tuple[Any, list[dict]]:
             raise malformed("display_name must be a string")
         if not uid or len(uid) > 64:
             raise invalid("user id must be 1 to 64 characters")
-        key = email.strip().lower()
+        key = email_key(email)
         if uid in seen_ids:
             raise invalid("duplicate user id")
         if key in seen_emails:
@@ -94,7 +96,7 @@ def make_reset(state: State):
         for u, h in zip(users, hashes):
             data.users[u["id"]] = User(id=u["id"], email=u["email"], password_hash=h,
                                        display_name=u["display_name"])
-            data.users_by_email[u["email"].strip().lower()] = u["id"]
+            data.users_by_email[email_key(u["email"])] = u["id"]
         async with state.lock:
             state.replace(data)
             state.clock.set(now)
@@ -117,6 +119,20 @@ def make_clock(state: State):
             state.clock.set(now)
         return empty_response(204)
     return set_clock
+
+
+# ---- /auth ----
+
+def make_signup(state: State):
+    async def signup(request: Request) -> Response:
+        return await auth.signup(state, await read_json_object(request))
+    return signup
+
+
+def make_login(state: State):
+    async def login(request: Request) -> Response:
+        return await auth.login(state, await read_json_object(request))
+    return login
 
 
 # ---- error handling ----
@@ -147,6 +163,8 @@ def create_app(state: State | None = None) -> Starlette:
         Route("/health", health, methods=["GET"]),
         Route("/_test/reset", make_reset(state), methods=["POST"]),
         Route("/_test/clock", make_clock(state), methods=["POST"]),
+        Route("/auth/signup", make_signup(state), methods=["POST"]),
+        Route("/auth/login", make_login(state), methods=["POST"]),
     ]
     app = Starlette(
         routes=routes,
