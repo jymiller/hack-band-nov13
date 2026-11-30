@@ -1,7 +1,9 @@
 """§3.3 reset during a build, §10 export and import."""
 import copy
+import json
 import time
 
+import httpx
 import pytest
 
 D = "windrush-bakery.test"
@@ -102,8 +104,10 @@ def test_new_ids_after_import_into_fresh_state(api):
         "email": f"{i}@example.com", "password": "password1",
         "display_name": "n"}).json()["user_id"] for i in range(3)}
     snap = api.export()
+    tokens = dict(api.tokens)  # tokens that the snapshot holds
     api.reset()
     assert api.import_(snap).status_code == 204
+    api.tokens = tokens
     assert api.build("ashgrove-solar.test")["dossier_id"] not in ids
     new = api.req("POST", "/auth/signup", None, json={
         "email": "new@example.com", "password": "password1", "display_name": "n"}).json()
@@ -168,7 +172,8 @@ def test_export_during_later_build(api, web):
     slow(web)
     api.clock("2026-06-01T00:00:00+00:00")
     api.refresh(D)
-    time.sleep(1.5)
+    time.sleep(0.3)
+    assert api.get(D)["state"] == "building"
     snap = api.export()
     api.wait(D, 25)
     assert api.import_(snap).status_code == 204
@@ -183,3 +188,61 @@ def test_export_is_snapshot(api):
     api.build(D)
     assert api.import_(snap).status_code == 204
     assert api.req("GET", "/dossiers").json()["dossiers"] == []
+
+
+def paths(node, at=()):
+    yield at
+    items = node.items() if isinstance(node, dict) else enumerate(node[:2]) \
+        if isinstance(node, list) else ()
+    for k, v in items:
+        yield from paths(v, at + (k,))
+
+
+JUNK = [None, True, -1, 1.5, 10**30, "", "x", "\ud800", [], {}, [None], {"a": 1}]
+DELETE = object()
+
+
+def test_import_corrupted_state_never_breaks(api):
+    """Every corruption is 204 or 422; a 422 changes nothing; nothing ever answers 5xx."""
+    api.build(D)
+    api.create("quillmate.test", key="k")
+    api.wait("quillmate.test")
+    snap = api.export()
+    tried = 0
+    broke = []  # (path, junk, status, request) that answered 5xx
+    for at in list(paths(snap["state"])):
+        if not at:
+            continue
+        for junk in JUNK + [DELETE]:
+            bad = copy.deepcopy(snap)
+            node = bad["state"]
+            for k in at[:-1]:
+                node = node[k]
+            if junk is DELETE:
+                del node[at[-1]]
+            else:
+                node[at[-1]] = junk
+            assert api.import_(snap).status_code == 204
+            # a fresh connection: a server may drop the one that carried a 500
+            r = httpx.post(api.url + "/_test/import", timeout=10, content=json.dumps(bad),
+                           headers={"Content-Type": "application/json"})
+            tried += 1
+            if r.status_code >= 500:
+                broke.append((at, "deleted" if junk is DELETE else junk, r.status_code, "import"))
+                api.http.close()
+                api.http = httpx.Client(base_url=api.url, timeout=10)
+                continue
+            assert r.status_code in (204, 400, 422), (at, junk, r.text)
+            token = api.tokens["ada"]
+            if r.status_code != 204:
+                assert api.export() == snap, ("changed by a rejected import", at, junk)
+                continue
+            # accepted: the service must still answer everything without a 5xx
+            api.req("GET", "/dossiers?q=a", token)
+            api.req("GET", f"/dossiers/{D}", token)
+            api.req("POST", "/dossiers", token, "k", json={"domain": "quillmate.test"})
+            api.req("POST", "/auth/login", None,
+                    json={"email": "ada@example.com", "password": "correct horse"})
+            api.export()
+    assert tried > 100
+    assert not broke, (len(broke), broke[:25])

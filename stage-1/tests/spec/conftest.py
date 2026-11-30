@@ -64,7 +64,15 @@ def write_corpus(path):
     p = page(d, "about", "Headerco sells things.")
     p["facts"] = {"founded_year": "Headerco was founded in 2014."}
     p["lineage"]["canonical"] = "Headerco is based in Porto."
-    company(d, [p])
+    company(d, [p], [("founded_year", 2014, "about", "Headerco was founded in 2014."),
+                     ("hq_city", "Porto", "about", "Headerco is based in Porto.")])
+    # research excerpts cut out of sentences that deny them, on a page no search returns
+    d = "cutclaim.test"
+    company(d, [page(d, "about", "Cutclaim sells things."),
+                page(d, "filing", "It is not true that Cutclaim raised $12M.\n"
+                                  "Cutclaim is based in Porto, reportedly.", False)],
+            [("funding_total", 12000000, "filing", "Cutclaim raised $12M."),
+             ("hq_city", "Porto", "filing", "Cutclaim is based in Porto,")])
 
 
 def free_port():

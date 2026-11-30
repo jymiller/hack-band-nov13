@@ -41,7 +41,7 @@ class FakeWeb:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             self.mocks[name] = f"http://127.0.0.1:{server.server_address[1]}"
         self.current = "sample"
-        self.drop = set()      # methods whose POST gets no answer
+        self.drop = set()      # "method" or "provider:method" whose POST gets no answer
         self.dropped = []      # (provider, method, request body)
         outer = self
 
@@ -54,7 +54,9 @@ class FakeWeb:
             def relay(self):
                 body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 method = method_of(self.path.split("?")[0])
-                if self.command == "POST" and method in outer.drop:
+                provider = self.path.split("/")[1]
+                if self.command == "POST" and (method in outer.drop
+                                               or f"{provider}:{method}" in outer.drop):
                     outer.dropped.append((self.path.split("/")[1], method,
                                           json.loads(body or b"{}")))
                     self.close_connection = True
