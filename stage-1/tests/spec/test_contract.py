@@ -148,7 +148,7 @@ def test_login_failures(api):
 @pytest.mark.parametrize("method,path", [
     ("GET", "/dossiers"), ("GET", "/dossiers/a.test"), ("POST", "/dossiers"),
     ("POST", "/dossiers/a.test/refresh"), ("GET", "/dossiers?limit=zz")])
-@pytest.mark.parametrize("auth", [None, "Bearer nope", "Bearer ", "Token abc", "Bearer"])
+@pytest.mark.parametrize("auth", [None, "Bearer nope", "Bearer two words", "Token abc", "Bearer"])
 def test_auth_required_and_wins(api, method, path, auth):
     headers = {"Authorization": auth} if auth else {}
     r = api.req(method, path, None, headers=headers)  # no Idempotency-Key either
