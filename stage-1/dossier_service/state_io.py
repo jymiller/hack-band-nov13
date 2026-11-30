@@ -103,7 +103,17 @@ def _is_hash(value: Any) -> bool:
 
 
 def import_state(document: dict) -> Data:
-    """The Data an export document describes, or ApiError 422 when it is not valid."""
+    """The Data an export document describes, or ApiError 422 when it is not valid.
+
+    Any value of an unexpected shape that slips past a check below is still a 422, never
+    a 5xx."""
+    try:
+        return _import_state(document)
+    except (TypeError, ValueError, KeyError, AttributeError, IndexError, RecursionError):
+        raise invalid("state is not a valid export")
+
+
+def _import_state(document: dict) -> Data:
     if document.get("track") != TRACK:
         raise invalid("track must be \"dossier\"")
     version = document.get("format_version")
@@ -119,7 +129,9 @@ def import_state(document: dict) -> Data:
         uid = _str(u.get("id"), "user id")
         if len(uid) > 64 or uid in data.users:
             raise invalid("user ids must be unique and at most 64 characters")
-        email = _str(u.get("email"), "user email")
+        # Reset accepts any string as a fixture email, so import does too: the service
+        # must accept every export it produces.
+        email = _str(u.get("email"), "user email", empty=True)
         key = email.lower()
         if key in data.users_by_email:
             raise invalid("user emails must be unique")
@@ -149,7 +161,7 @@ def import_state(document: dict) -> Data:
         if normalise_domain(domain) != domain or domain in data.dossiers_by_domain:
             raise invalid("dossier domains must be normalised and unique")
         outcome = d.get("state")
-        if outcome not in ("ready", "failed"):
+        if not isinstance(outcome, str) or outcome not in ("ready", "failed"):
             raise invalid("dossier state must be ready or failed")
         fields = {}
         for name, rawf in _obj(d.get("fields"), "dossier fields").items():
@@ -165,7 +177,7 @@ def import_state(document: dict) -> Data:
             for j, rawc in enumerate(_list(f.get("citations"), f"{name} citations")):
                 c = _obj(rawc, f"{name} citation {j}")
                 provider = c.get("provider")
-                if provider not in _PROVIDERS:
+                if not isinstance(provider, str) or provider not in _PROVIDERS:
                     raise invalid("citation provider must be nimble or tavily")
                 excerpt = _str(c.get("excerpt"), "citation excerpt")
                 if len(excerpt) > 500:

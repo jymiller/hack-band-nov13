@@ -227,16 +227,20 @@ def test_slow_calls_are_cut_at_the_hard_end_and_charged():
 
 
 class FakeTavily:
-    """Tavily lite: a snippet of each page's prose."""
+    """Tavily: deep gives each page's whole served text, lite a prose snippet."""
     name = "tavily"
 
-    def __init__(self):
+    def __init__(self, pages=None):
         self.calls = []
+        self.pages = pages or PAGES
 
     async def search(self, query, depth, max_results):
         self.calls.append((query, depth))
+        if depth == "deep":
+            return [Hit(url=u, title="t", text=t, provider="tavily", full_text=True,
+                        complete=True) for u, t in self.pages.items()]
         return [Hit(url=u, title="t", text=t.split("\n\n", 1)[1], provider="tavily",
-                    full_text=False, complete=False) for u, t in PAGES.items()]
+                    full_text=False, complete=False) for u, t in self.pages.items()]
 
 
 def test_tavily_takes_the_domain_search_when_nimble_refuses_it():
@@ -247,22 +251,24 @@ def test_tavily_takes_the_domain_search_when_nimble_refuses_it():
     import time as _t
     t = _t.monotonic()
     result = asyncio.run(_Run(ctx.make(), p, timing, tv).run())
-    assert tv.calls == [(D, "lite")]
-    # Snippets are prose (no header); the last line of each is dropped as maybe cut.
-    assert result.succeeded and values(result)["founded_year"] == 2014
+    assert tv.calls == [(D, "deep")]
+    v = values(result)
+    assert result.succeeded and v["founded_year"] == 2014 and v["ceo"] == "Dana Ruiz"
+    assert v["funding_total"] == 12000000
     assert {c.provider for f in result.fields.values() for c in f.citations} == {"tavily"}
-    assert ctx.spent == 25 + 8
+    assert not [c for c in p.calls if c[0] == "extract"]
+    assert ctx.spent == 25 + 16
     assert _t.monotonic() - t < 9
 
 
-def test_tavily_pages_are_extracted_when_nimble_extract_works():
-    p = FakeProvider(refuse={"search"})
-    tv = FakeTavily()
+def test_tavily_single_line_page_is_evidence():
+    tv = FakeTavily({"https://acme-robotics.test/x": "Kind: own\n\nAcme Robotics was founded in 2014."})
+    p = FakeProvider(refuse={"search", "extract", "research"})
     ctx = Ctx()
-    result = asyncio.run(_Run(ctx.make(), p, Timing(2, 2, 5, 10), tv).run())
-    assert len([c for c in p.calls if c[0] == "extract"]) == len(PAGES)
-    assert ctx.spent == 25 + 8 + len(PAGES)
-    assert values(result)["ceo"] == "Dana Ruiz"
+    result = asyncio.run(_Run(ctx.make(), p, Timing(2, 2, 0.5, 10), tv).run())
+    assert values(result) == {"founded_year": 2014}
+    assert result.fields["founded_year"].citations[0].provider == "tavily"
+    assert ctx.spent == 16
 
 
 def test_no_tavily_after_a_lost_domain_search():
@@ -338,3 +344,11 @@ def test_slow_search_still_extracts_a_long_page():
     assert values(result)["founded_year"] == 2014
     assert any(c[0] == "extract" for c in p.calls)
     assert Timing.for_provider(False).deadline >= 60
+
+
+
+def test_evidence_with_lone_surrogates_is_dropped():
+    page = "Kind: own\n\nAcme Robotics was founded in 2014 \ud800.\nAcme Robotics is based in Lisbon."
+    p = OnePage(page)
+    result, _ = build(p)
+    assert values(result) == {"hq_city": "Lisbon"}

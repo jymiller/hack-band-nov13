@@ -29,6 +29,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import time
 from urllib.parse import urlparse
 from dataclasses import dataclass, field
@@ -45,7 +46,9 @@ log = logging.getLogger(__name__)
 BUDGET = 80
 SEARCH_COST = {"lite": 1, "fast": 5, "deep": 15}
 TAVILY_SEARCH_COST = {"lite": 8, "fast": 16, "deep": 16}
-TAVILY_DEPTH = "lite"
+# Deep: each result carries the page's whole served text (raw_content), so the Tavily
+# domain search needs no extract and nothing of its text is cut away.
+TAVILY_DEPTH = "deep"
 EXTRACT_COST_PER_URL = 1
 RESEARCH_COST = 25
 SEARCH_DEPTH = "fast"
@@ -54,6 +57,7 @@ MAX_RESULTS = 10
 # and the domain ranks the company's own pages first.
 FIELD_KEYWORDS = ("CEO chief executive", "headquarters based in", "founded",
                   "employees headcount", "funding raised", "legal name registered")
+_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 REFUSED_RETRY_DELAY = 1.1   # a provider refuses a repeat within a second of a 429
 MAX_ATTEMPTS = 4
 
@@ -227,6 +231,10 @@ class _Run:
                 if not task.done():
                     task.cancel()
         evidence = self._page_evidence(pages) + self._research_evidence(answer, pages, cited)
+        # Text holding a lone UTF-16 surrogate is not Unicode: it could not be exported and
+        # imported again (the body parser refuses it), so it is never stored.
+        evidence = [e for e in evidence
+                    if not _LONE_SURROGATE.search(e.url + e.excerpt + str(e.value))]
         return BuildResult(succeeded=self.succeeded, fields=decide(evidence))
 
     def _merge(self, result_lists: list[list[Hit]]) -> list[_Page]:

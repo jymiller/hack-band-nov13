@@ -120,3 +120,38 @@ def test_export_is_a_snapshot():
         await env.settle()
         assert snap["state"]["dossiers"] == []
     run(body)
+
+
+def test_wrong_types_deep_in_state_are_422_not_500():
+    async def body(env):
+        await env.create("a.test", "k1")
+        await env.settle()
+        doc = await export(env)
+        import copy
+        for bad_value in ([], {}, 5, None):
+            b = copy.deepcopy(doc)
+            b["state"]["dossiers"][0]["fields"]["ceo"]["citations"][0]["provider"] = bad_value
+            err(await env.c.post("/_test/import", json=b), 422, "validation_failed")
+            b = copy.deepcopy(doc)
+            b["state"]["dossiers"][0]["state"] = bad_value
+            err(await env.c.post("/_test/import", json=b), 422, "validation_failed")
+        for key in ("users", "tokens", "dossiers", "idempotency"):
+            for bad_value in ([[]], [{}], [5], "x", None, [{"id": []}]):
+                b = copy.deepcopy(doc)
+                b["state"][key] = bad_value
+                r = await env.c.post("/_test/import", json=b)
+                assert r.status_code == 422, (key, bad_value, r.text)
+    run(body)
+
+
+def test_service_accepts_its_own_export_after_any_reset():
+    async def body(env):
+        fixture = {"now": "2026-03-01T09:00:00+00:00",
+                   "users": [{"id": "a", "email": "", "password": "abcdefgh"},
+                             {"id": "b", "email": " odd ", "password": "x",
+                              "display_name": ""}]}
+        assert (await env.c.post("/_test/reset", json=fixture)).status_code == 204
+        doc = await export(env)
+        assert (await env.c.post("/_test/import", json=doc)).status_code == 204
+        assert await export(env) == doc
+    run(body)
