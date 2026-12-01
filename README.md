@@ -1,13 +1,73 @@
 # hack-band-nov13
 
-Build repo for the **BAND Dark Factory Buildathon: San Francisco & Remote**, powered by HackerSquad.
-Kickoff was Friday 13 November 2026 at the AWS Builder Loft, 2nd floor, 525 Market St, San Francisco.
-Submissions are due **Friday 20 November 2026, 5:00 PM PST**.
+Entry to the **BAND Dark Factory Buildathon: San Francisco & Remote**, powered by HackerSquad.
+Kickoff was Friday 13 November 2026 at the AWS Builder Loft, San Francisco.
+Submissions were due **Monday 30 November 2026, 5:00 PM PST**.
 
-Event facts, schedule and prizes are in [`.hackathon/event.json`](.hackathon/event.json). The decision and
-receipt log is [`.hackathon/trace.jsonl`](.hackathon/trace.jsonl).
+## What this repository is
 
-Nothing is built yet.
+This is a software factory and what it built. The factory is a set of coding-agent seats in
+Band Desktop. The seats built Dossier, a company-research service, from four staged specs.
+The human wrote only this README and `FACTORY.md`. Every line of service code under `stage-N/`
+was written by the seats, in one Band room, from one dispatch message.
+
+The design idea: the team is a bench plus a staffing rule. Seats are named for the phase of the
+life cycle they own (plan, build, verify, release), not for message traffic. The planner decides
+how many seats a job needs and adds only those. `FACTORY.md` has the full account.
+
+## Team and track
+
+- Team: John Miller, solo, Milbird
+- Track: `dossier`
+- Repository: https://github.com/jymiller/hack-band-nov13
+- Seats: Band Desktop 0.5.2 running Claude Code 2.1.332
+- Seats used: 5 (planner, engineer, tester, reviewer, integrator)
+
+## How to read this repository
+
+| Path | What it is |
+|---|---|
+| `README.md` | This file. |
+| `FACTORY.md` | The factory: seats, how to stand it up, the dispatch message, the staffing rule, how bad work is caught, costs, failure handling and what we did not get to. Start here. |
+| `mandates/` | One instruction file per seat, eight in all. Each starts with the harness, model and effort the seat runs. Five were used in the submitted run: `planner.md`, `engineer.md`, `tester.md`, `reviewer.md`, `integrator.md`. Three were left on the bench: `analyst.md`, `design-reviewer.md`, `measurer.md`. |
+| `room.json` | The room, downloaded from Band after the run, unchanged. It holds every message and tool call. |
+| `dossier-runway.com.json` | The response for `runway.com` from stage 1, built against the live web. Not edited by hand. |
+| `stage-1/` | The completed stage: a full service with its own `Dockerfile`, `RUN.md` and source. Later stages would each be a copy of the one before, extended. |
+
+Only stage 1 was completed, so only `stage-1/` is included. See Results below.
+
+## How to run stage 1
+
+Follow [`stage-1/RUN.md`](stage-1/RUN.md). It builds the container from the `Dockerfile` and
+starts the service. It needs Docker and nothing else on the host.
+
+## Results
+
+One dispatch at 2:49 PM PST on 30 November 2026 asked for stage 1 only. It was the only human
+message in the room. The planner's final report arrived at 3:58 PM.
+
+- Stages completed: stage 1. Stages 2 to 4 were not attempted: they were not dispatched and no
+  time was left before the deadline.
+- Harness result for stage 1, isolated mode, run by the reviewer on a clean clone of the accepted
+  commit: "claimed stage: 1 on the shipped checks" and "highest contiguous stage: 1". 122 of 122
+  shipped checks pass. The stage 2 suite fails, as it should for a stage 1 folder.
+- Accepted commit for stage 1: `08ca579` (full id `08ca579a2b67dcb863b62947a07031fd563fb579`).
+  The repository head is `34e03ff`, which only adds one tester check under `stage-1/tests/spec`.
+- Delivery time, first to last seat message: about 69 minutes.
+- Seat messages: about 64 in the room (planner 25, engineer 13, reviewer 12, tester 9,
+  integrator 5), over roughly 580 tool calls. Seat commits: 21 (engineer 11, tester 8,
+  integrator 2).
+- Fix rounds: every slice from S1 to S6 had at least one reviewer rejection that changed the work.
+  S1 to S4 took one round each, S5 and S6 two each. The limit was three per slice and was never
+  reached.
+- Model spend: not measured. The seats ran on the owner's Claude subscription through Claude Code.
+  Band's room header showed $0.00 and its usage report gave only a machine-wide total.
+- `dossier-runway.com.json` is the stage 1 response for `runway.com` built against the live web:
+  state ready, all six fields known, 60 of 80 research units spent.
+- This was the factory's first run, with no rehearsal. See `FACTORY.md`.
+
+- Video: see the project page on HackerSquad.
+- Presentation: https://claude.ai/artifact/Wo7oyzpd6nMVKzpHUsKAFz
 
 ## Links
 
