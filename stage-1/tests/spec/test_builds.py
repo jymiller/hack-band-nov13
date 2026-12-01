@@ -233,8 +233,10 @@ def test_domain_search_falls_back_to_tavily(api, web):
     assert d["state"] == "ready"
     check_cost(d, web, domain)  # exactly one successful domain search
     tavily = [c for c in web.log() if c["provider"] == "tavily"]
-    assert [(c["method"], c["query"], c["depth"], c["cost"], c["status"]) for c in tavily] == [
-        ("search", domain, "lite", 8, 200)], tavily
+    assert [(c["method"], c["query"], c["status"]) for c in tavily] == [
+        ("search", domain, 200)], tavily
+    assert tavily[0]["cost"] == PRICES["tavily"][tavily[0]["depth"]], tavily  # any depth, §9 price
+    assert d["spent_units"] == sum(c["cost"] for c in web.log())
     nimble_domain = [c["seq"] for c in web.log() if c["provider"] == "nimble"
                      and c["method"] == "search" and c["query"] == domain]
     assert nimble_domain and max(nimble_domain) < tavily[0]["seq"], "Nimble is tried first"
@@ -260,6 +262,24 @@ def test_both_domain_searches_refused(api, web):
     d = api.build("windrush-bakery.test")
     assert d["state"] == "ready"  # research still answers
     assert d["spent_units"] == sum(c["cost"] for c in web.log()) <= 80
+
+
+def test_no_fallback_after_a_lost_nimble_search(api, web):
+    """A lost call may have been answered, so another success could be the second."""
+    web.drop = {"nimble:search"}
+    api.create("windrush-bakery.test")
+    d = api.wait("windrush-bakery.test", 60)
+    assert web.dropped and all(p == "nimble" for p, _, _ in web.dropped)
+    tavily = [c for c in web.log() if c["provider"] == "tavily"]
+    assert tavily == [], tavily
+    assert d["spent_units"] == sum(c["cost"] for c in web.log()) + dropped_cost(web) <= 80
+
+
+def test_research_excerpt_cut_from_a_denial(api, web):
+    web.reset("gen")
+    d = api.build("cutclaim.test")
+    assert d["fields"]["funding_total"]["value"] is None, d["fields"]["funding_total"]
+    assert d["fields"]["hq_city"]["value"] is None, d["fields"]["hq_city"]
 
 
 def test_tavily_unused_while_nimble_answers(api, web):
