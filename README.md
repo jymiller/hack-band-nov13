@@ -1,5 +1,18 @@
 # hack-band-nov13
 
+<p align="center">
+  <a href="https://hackersquad.io/events/band-dark-factory-buildathon-san-francisco"><img src="https://images.lumacdn.com/uploads/pg/f5dd920f-e606-4699-be11-4aeb3171ed74.png" alt="BAND Dark Factory Buildathon: San Francisco &amp; Remote" width="640"></a>
+</p>
+<p align="center">
+  <a href="https://hackersquad.io"><img src="https://hackersquad.io/icon-192x192.png" alt="HackerSquad" height="56"></a>
+  &nbsp;&nbsp;
+  <a href="https://www.band.ai"><img src="https://upcdn.io/kW15biq/raw/company-logos/bandhq_logo.jpeg" alt="BAND" height="56"></a>
+  &nbsp;&nbsp;
+  <a href="https://milbird.com"><img src="https://milbird.com/favicon.svg" alt="Milbird" height="56"></a>
+  &nbsp;&nbsp;
+  <a href="https://www.nimbleway.com"><img src="https://cdn.prod.website-files.com/699c65d475d592ff4cf972a8/69a6e7d7b99b10c3a2130733_Group%202147257030%20(3).png" alt="Nimble" height="56"></a>
+</p>
+
 Entry to the **BAND Dark Factory Buildathon: San Francisco & Remote**, powered by HackerSquad.
 Kickoff was Friday 13 November 2026 at the AWS Builder Loft, San Francisco.
 Submissions were due **Monday 30 November 2026, 5:00 PM PST**.
@@ -70,6 +83,19 @@ message in the room. The planner's final report arrived at 3:58 PM.
 - Presentation: https://claude.ai/artifact/Wo7oyzpd6nMVKzpHUsKAFz
 
 ## Links
+
+### The event, the organizer and the team
+
+| | Who | Role | Links |
+|---|---|---|---|
+| <img src="https://upcdn.io/kW15biq/raw/company-logos/bandhq_logo.jpeg" alt="" height="28"> | BAND Dark Factory Buildathon | The event, 13 to 30 November 2026 | [Event page](https://hackersquad.io/events/band-dark-factory-buildathon-san-francisco) · [Builder Guide](https://hackersquad.io/events/band-dark-factory-buildathon-san-francisco/resources) · [Luma](https://luma.com/band-ai-hacks-nov13-2026) · [Kickoff repository](https://github.com/band-ai/sf-buildathon-2026) |
+| <img src="https://hackersquad.io/icon-192x192.png" alt="" height="28"> | HackerSquad | Organizer and submission platform | [hackersquad.io](https://hackersquad.io) · [All events](https://hackersquad.io/events) · [About](https://hackersquad.io/about) · [Project help](https://hackersquad.io/builders/help) |
+| <img src="https://upcdn.io/kW15biq/raw/company-logos/bandhq_logo.jpeg" alt="" height="28"> | BAND | Diamond partner; Band Desktop is the factory floor | [band.ai](https://www.band.ai) · [Band Desktop docs](https://docs.band.ai/band-desktop) · [Console](https://app.band.ai/) · [Discord](https://discord.com/invite/5YkNXmYfjk) |
+| <img src="https://milbird.com/favicon.svg" alt="" height="28"> | Milbird | The team: John Miller, solo | [milbird.com](https://milbird.com) · [This repository](https://github.com/jymiller/hack-band-nov13) · [Presentation](https://claude.ai/artifact/Wo7oyzpd6nMVKzpHUsKAFz) |
+| <img src="https://cdn.prod.website-files.com/699c65d475d592ff4cf972a8/69a6e7d7b99b10c3a2130733_Group%202147257030%20(3).png" alt="" height="28"> | Nimble | Gold partner; web research through WebRouter | [nimbleway.com](https://www.nimbleway.com/) · [Docs](https://docs.nimbleway.com/) · [WebRouter](https://pypi.org/project/webrouter/) |
+| | Cognee | Silver partner; optional, not used in this entry | [cognee.ai](https://www.cognee.ai) · [Docs](https://docs.cognee.ai/) |
+
+Logos belong to their owners and are loaded from each organisation's own site.
 
 ### HackerSquad (organizer)
 
